@@ -1,4 +1,4 @@
-const CACHE_NAME = "tracking-pwa-v3";
+const CACHE_NAME = "tracking-pwa-v8";
 const ASSETS = [
   "./",
   "./index.html",

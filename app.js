@@ -1,34 +1,47 @@
 (() => {
   "use strict";
 
-  const STORAGE_KEY = "tracking_records_v1";
+  const RECORDS_KEY = "tracking_records_v1";
+  const CASES_KEY = "tracking_cases_v2";
+  const LEGACY_CASES_KEY = "tracking_cases_v1";
+  const LEGACY_SEEDED_KEY = "tracking_cases_seeded_v1";
   const IDB_NAME = "tracking_pwa_db";
   const IDB_STORE = "kv";
+
   const RANGE_DAYS = {
     "7d": 7,
     "1m": 30,
     "3m": 90,
-    "1y": 365
+    "1y": 365,
+    "all": null
   };
+
   const RANGE_LABELS = {
-    "7d": "近一周",
-    "1m": "近一个月",
+    "7d": "近1周",
+    "1m": "近1个月",
     "3m": "近3个月",
-    "1y": "近1年"
+    "1y": "近1年",
+    "all": "成立以来"
   };
 
   // App State
-  let records = []; // Sorted ascending by date: { date, netValue, principal, credit, updatedAt }
+  let records = []; // Sorted ascending by date: { date, netValue, principal, credit, note, updatedAt }
+  let cases = [];   // Ordered list: { id, period, content }
   let activeRange = "7d";
+  let activePageIndex = 0; // 0 = Unit NAV, 1 = Past Cases
   let principalSign = 1;
   let creditSign = 1;
   let chartRenderPoints = [];
   let activeScrubIndex = null;
-  let pendingImportRecords = null;
   let currentSummaryDate = null;
+  let editingCaseId = null;
+  let pendingImportPayload = null;
 
   // DOM References
   const el = {
+    pagesViewport: document.getElementById("pagesViewport"),
+    pagePills: Array.from(document.querySelectorAll(".page-pill")),
+
     navDateLabel: document.getElementById("navDateLabel"),
     displayUnitNav: document.getElementById("displayUnitNav"),
     displayPeriodChange: document.getElementById("displayPeriodChange"),
@@ -42,18 +55,21 @@
     chartEmpty: document.getElementById("chartEmpty"),
     rangeTabs: Array.from(document.querySelectorAll(".range-tab")),
 
+    casesList: document.getElementById("casesList"),
+    casesCountBadge: document.getElementById("casesCountBadge"),
+
     btnOpenAdd: document.getElementById("btnOpenAdd"),
+
+    // Modal 1: NAV Entry
     entryModal: document.getElementById("entryModal"),
     btnCloseModal: document.getElementById("btnCloseModal"),
     btnPrevRecordDate: document.getElementById("btnPrevRecordDate"),
     btnNextRecordDate: document.getElementById("btnNextRecordDate"),
     modalDateInput: document.getElementById("modalDateInput"),
     entryForm: document.getElementById("entryForm"),
-
     baseNetValue: document.getElementById("baseNetValue"),
     basePrincipal: document.getElementById("basePrincipal"),
     baseCredit: document.getElementById("baseCredit"),
-
     inputNetValue: document.getElementById("inputNetValue"),
     inputPrincipalDelta: document.getElementById("inputPrincipalDelta"),
     inputCreditDelta: document.getElementById("inputCreditDelta"),
@@ -63,6 +79,17 @@
     calcPreview: document.getElementById("calcPreview"),
     previewUnitNav: document.getElementById("previewUnitNav"),
 
+    // Modal 2: Past Case Add/Edit
+    caseModal: document.getElementById("caseModal"),
+    caseModalTitle: document.getElementById("caseModalTitle"),
+    btnCloseCaseModal: document.getElementById("btnCloseCaseModal"),
+    caseForm: document.getElementById("caseForm"),
+    inputCasePeriod: document.getElementById("inputCasePeriod"),
+    inputCaseContent: document.getElementById("inputCaseContent"),
+    caseErrorMsg: document.getElementById("caseErrorMsg"),
+    btnDeleteCase: document.getElementById("btnDeleteCase"),
+
+    // Modal 3: Excel & History
     btnHistory: document.getElementById("btnHistory"),
     historyModal: document.getElementById("historyModal"),
     btnCloseHistory: document.getElementById("btnCloseHistory"),
@@ -148,12 +175,8 @@
     return record.netValue / denom;
   }
 
-  function sanitizeDecimalString(raw, allowMinus = false) {
+  function sanitizeDecimalString(raw) {
     let cleaned = String(raw || "").replace(/,/g, "").trim();
-    let hasLeadingMinus = false;
-    if (allowMinus && cleaned.startsWith("-")) {
-      hasLeadingMinus = true;
-    }
     cleaned = cleaned.replace(/[^0-9.]/g, "");
     const firstDot = cleaned.indexOf(".");
     if (firstDot !== -1) {
@@ -161,7 +184,15 @@
         cleaned.slice(0, firstDot + 1) +
         cleaned.slice(firstDot + 1).replace(/\./g, "");
     }
-    return (hasLeadingMinus ? "-" : "") + cleaned;
+    return cleaned;
+  }
+
+  function escapeHtml(str) {
+    return String(str || "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
   }
 
   /* -------------------- Local Persistence (IndexedDB + localStorage) -------------------- */
@@ -204,14 +235,6 @@
     });
   }
 
-  function escapeHtml(str) {
-    return String(str || "")
-      .replace(/&/g, "&amp;")
-      .replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;")
-      .replace(/"/g, "&quot;");
-  }
-
   function normalizeRecords(list) {
     if (!Array.isArray(list)) return [];
     const map = new Map();
@@ -245,25 +268,60 @@
     return Array.from(map.values()).sort((a, b) => a.date.localeCompare(b.date));
   }
 
-  async function loadLocalRecords() {
-    let fromLs = [];
-    try {
-      const raw = localStorage.getItem(STORAGE_KEY);
-      if (raw) fromLs = normalizeRecords(JSON.parse(raw));
-    } catch (_) {
-      fromLs = [];
-    }
+  function normalizeCases(list) {
+    if (!Array.isArray(list)) return [];
+    const out = [];
+    list.forEach((item, idx) => {
+      if (!item) return;
+      const period = String(item.period || "").trim();
+      const content = String(item.content || "").trim();
+      if (!content) return;
+      out.push({
+        id: item.id ? String(item.id) : `case_${Date.now()}_${idx}`,
+        period: period || "历史",
+        content
+      });
+    });
+    return out;
+  }
 
-    let fromIdb = [];
+  async function loadLocalData() {
+    // 1. Load NAV Records
+    let recLs = [];
     try {
-      const stored = await idbGet(STORAGE_KEY);
-      if (stored) fromIdb = normalizeRecords(stored);
-    } catch (_) {
-      fromIdb = [];
-    }
+      const raw = localStorage.getItem(RECORDS_KEY);
+      if (raw) recLs = normalizeRecords(JSON.parse(raw));
+    } catch (_) {}
 
-    records = fromIdb.length >= fromLs.length ? fromIdb : fromLs;
+    let recIdb = [];
+    try {
+      const stored = await idbGet(RECORDS_KEY);
+      if (stored) recIdb = normalizeRecords(stored);
+    } catch (_) {}
+
+    records = recIdb.length >= recLs.length ? recIdb : recLs;
     await saveLocalRecords();
+
+    // 2. Load Past Cases (strictly from user input / Excel import, zero hardcoded cases)
+    try {
+      localStorage.removeItem(LEGACY_CASES_KEY);
+      localStorage.removeItem(LEGACY_SEEDED_KEY);
+    } catch (_) {}
+
+    let casesLs = [];
+    try {
+      const rawC = localStorage.getItem(CASES_KEY);
+      if (rawC) casesLs = normalizeCases(JSON.parse(rawC));
+    } catch (_) {}
+
+    let casesIdb = [];
+    try {
+      const storedC = await idbGet(CASES_KEY);
+      if (Array.isArray(storedC)) casesIdb = normalizeCases(storedC);
+    } catch (_) {}
+
+    cases = casesIdb.length >= casesLs.length ? casesIdb : casesLs;
+    await saveLocalCases();
 
     if (navigator.storage && navigator.storage.persist) {
       navigator.storage.persist().catch(() => {});
@@ -273,10 +331,20 @@
   async function saveLocalRecords() {
     records = normalizeRecords(records);
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(records));
+      localStorage.setItem(RECORDS_KEY, JSON.stringify(records));
     } catch (_) {}
     try {
-      await idbSet(STORAGE_KEY, records);
+      await idbSet(RECORDS_KEY, records);
+    } catch (_) {}
+  }
+
+  async function saveLocalCases() {
+    cases = normalizeCases(cases);
+    try {
+      localStorage.setItem(CASES_KEY, JSON.stringify(cases));
+    } catch (_) {}
+    try {
+      await idbSet(CASES_KEY, cases);
     } catch (_) {}
   }
 
@@ -412,6 +480,20 @@
 
   function getWindowSeries(rangeKey) {
     if (records.length === 0) return [];
+
+    // "成立以来": full recorded history from inception
+    if (rangeKey === "all") {
+      return records.map((r) => ({
+        date: r.date,
+        netValue: r.netValue,
+        principal: r.principal,
+        credit: r.credit,
+        note: r.note || "",
+        unitNav: computeUnitNav(r),
+        synthetic: false
+      }));
+    }
+
     const days = RANGE_DAYS[rangeKey] || 7;
     const todayStr = getLocalTodayStr();
     const latestRecord = records[records.length - 1];
@@ -435,6 +517,7 @@
         netValue: prior.netValue,
         principal: prior.principal,
         credit: prior.credit,
+        note: "",
         unitNav: computeUnitNav(prior),
         synthetic: true
       });
@@ -458,6 +541,7 @@
         netValue: prior.netValue,
         principal: prior.principal,
         credit: prior.credit,
+        note: "",
         unitNav: computeUnitNav(prior),
         synthetic: true
       });
@@ -500,7 +584,6 @@
     el.metricPrincipal.textContent = formatUSD(target.principal);
     el.metricCredit.textContent = formatUSD(target.credit);
 
-    // Update interactive remark bar for real recorded points
     if (target.synthetic) {
       currentSummaryDate = latestRecord.date;
       el.btnQuickNote.classList.add("hidden");
@@ -536,7 +619,6 @@
     }
   }
 
-  // Monotone Cubic Hermite Spline so curve never overshoots data extrema
   function buildMonotonePath(ctx, pts) {
     const n = pts.length;
     if (n === 0) return;
@@ -603,8 +685,8 @@
     const canvas = el.navCanvas;
     const rect = el.chartStage.getBoundingClientRect();
     const dpr = Math.min(window.devicePixelRatio || 2, 3);
-    const width = Math.max(260, Math.floor(rect.width));
-    const height = Math.max(160, Math.floor(rect.height));
+    const width = Math.max(240, Math.floor(rect.width));
+    const height = Math.max(105, Math.floor(rect.height));
 
     if (canvas.width !== width * dpr || canvas.height !== height * dpr) {
       canvas.width = width * dpr;
@@ -619,11 +701,10 @@
     if (records.length === 0) {
       el.chartEmpty.classList.remove("hidden");
       chartRenderPoints = [];
-      // Subtle empty background grid
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.04)";
+      ctx.strokeStyle = "rgba(216, 231, 243, 0.11)";
       ctx.lineWidth = 1;
       for (let i = 0; i < 3; i++) {
-        const y = 24 + ((height - 52) * i) / 2;
+        const y = 18 + ((height - 40) * i) / 2;
         ctx.beginPath();
         ctx.moveTo(8, y);
         ctx.lineTo(width - 8, y);
@@ -636,10 +717,10 @@
     el.chartEmpty.classList.add("hidden");
     const series = getWindowSeries(activeRange);
 
-    const padLeft = 10;
-    const padRight = 50;
-    const padTop = 16;
-    const padBottom = 26;
+    const padLeft = 8;
+    const padRight = 46;
+    const padTop = 14;
+    const padBottom = 22;
     const plotW = width - padLeft - padRight;
     const plotH = height - padTop - padBottom;
 
@@ -668,31 +749,31 @@
       return padLeft + ((t - minT) / spanT) * plotW;
     };
 
-    // Draw Horizontal Gridlines & Y Labels
-    ctx.font = '500 10.5px -apple-system, BlinkMacSystemFont, "SF Pro Text", sans-serif';
+    // Gridlines & Monospace Y Labels (Winter Alpine Lake & Snow Shadow)
+    ctx.font = '500 10px "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace';
     ctx.textAlign = "right";
     ctx.textBaseline = "middle";
 
     const gridLevels = [maxNav, (maxNav + minNav) / 2, minNav];
     for (const val of gridLevels) {
       const y = Math.round(mapY(val)) + 0.5;
-      ctx.strokeStyle = "rgba(255, 255, 255, 0.055)";
+      ctx.strokeStyle = "rgba(216, 231, 243, 0.12)";
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(padLeft, y);
       ctx.lineTo(width - padRight + 4, y);
       ctx.stroke();
 
-      ctx.fillStyle = "rgba(148, 163, 184, 0.68)";
-      ctx.fillText(val.toFixed(3), width - 4, y);
+      ctx.fillStyle = "rgba(155, 180, 201, 0.82)";
+      ctx.fillText(val.toFixed(3), width - 3, y);
     }
 
-    // Highlight 1.000 cost baseline if inside range
+    // Highlight 1.000 cost baseline in warm lakeside cabin ochre
     if (1.0 > minNav + (maxNav - minNav) * 0.06 && 1.0 < maxNav - (maxNav - minNav) * 0.06) {
       const yOne = Math.round(mapY(1.0)) + 0.5;
       ctx.save();
-      ctx.setLineDash([3, 4]);
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.24)";
+      ctx.setLineDash([4, 4]);
+      ctx.strokeStyle = "rgba(216, 154, 108, 0.48)";
       ctx.lineWidth = 1;
       ctx.beginPath();
       ctx.moveTo(padLeft, yOne);
@@ -707,21 +788,17 @@
       y: mapY(item.unitNav)
     }));
 
-    const isPositive =
-      chartRenderPoints[chartRenderPoints.length - 1].unitNav >=
-      chartRenderPoints[0].unitNav - 1e-6;
-    const strokeColor = isPositive ? "#38bdf8" : "#fb7185";
-    const fillTop = isPositive
-      ? "rgba(56, 189, 248, 0.24)"
-      : "rgba(251, 113, 133, 0.22)";
-    const fillBottom = "rgba(9, 11, 16, 0.0)";
+    // Sunlit Snow-Peak Ridge Line (#F4F8FB) with Glacier Ice-Blue Lake Reflection
+    const strokeColor = "#f4f8fb";
+    const fillTop = "rgba(154, 200, 232, 0.30)";
+    const fillMid = "rgba(130, 184, 220, 0.09)";
+    const fillBottom = "rgba(21, 48, 71, 0.0)";
 
     if (chartRenderPoints.length === 1) {
-      // Single data point reference line + glowing dot
       const pt = chartRenderPoints[0];
       ctx.save();
       ctx.setLineDash([4, 4]);
-      ctx.strokeStyle = "rgba(56, 189, 248, 0.45)";
+      ctx.strokeStyle = "rgba(244, 248, 251, 0.55)";
       ctx.lineWidth = 1.5;
       ctx.beginPath();
       ctx.moveTo(padLeft, pt.y);
@@ -729,9 +806,9 @@
       ctx.stroke();
       ctx.restore();
     } else {
-      // Area Gradient Fill
       const grad = ctx.createLinearGradient(0, padTop, 0, padTop + plotH);
       grad.addColorStop(0, fillTop);
+      grad.addColorStop(0.6, fillMid);
       grad.addColorStop(1, fillBottom);
 
       ctx.beginPath();
@@ -742,33 +819,37 @@
       ctx.fillStyle = grad;
       ctx.fill();
 
-      // Main Curve Stroke
+      // Crisp Snow-Ridge Stroke
+      ctx.save();
+      ctx.shadowColor = "rgba(154, 200, 232, 0.35)";
+      ctx.shadowBlur = 6;
       ctx.beginPath();
       buildMonotonePath(ctx, chartRenderPoints);
       ctx.strokeStyle = strokeColor;
-      ctx.lineWidth = 2.25;
+      ctx.lineWidth = 2.2;
       ctx.lineJoin = "round";
       ctx.lineCap = "round";
       ctx.stroke();
+      ctx.restore();
     }
 
-    // Draw Real Data Nodes (highlight points with remarks in warm amber ring)
+    // Real Data Nodes (remarks highlighted in warm cabin ochre #d89a6c)
     const realPts = chartRenderPoints.filter((p) => !p.synthetic);
     for (const pt of realPts) {
       const hasNote = Boolean(pt.note && pt.note.trim());
-      if (realPts.length <= 28 || hasNote) {
+      if (realPts.length <= 32 || hasNote) {
         if (hasNote) {
           ctx.beginPath();
-          ctx.arc(pt.x, pt.y, 5.2, 0, Math.PI * 2);
-          ctx.fillStyle = "rgba(251, 191, 36, 0.22)";
+          ctx.arc(pt.x, pt.y, 5.4, 0, Math.PI * 2);
+          ctx.fillStyle = "rgba(216, 154, 108, 0.28)";
           ctx.fill();
         }
         ctx.beginPath();
-        ctx.arc(pt.x, pt.y, hasNote ? 3.1 : 2.6, 0, Math.PI * 2);
-        ctx.fillStyle = "#090b10";
+        ctx.arc(pt.x, pt.y, hasNote ? 3.2 : 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = hasNote ? "#d89a6c" : "#1a3a54";
         ctx.fill();
-        ctx.lineWidth = 1.9;
-        ctx.strokeStyle = hasNote ? "#fbbf24" : strokeColor;
+        ctx.lineWidth = 1.75;
+        ctx.strokeStyle = hasNote ? "#f4f8fb" : "#dce7f1";
         ctx.stroke();
       }
     }
@@ -780,9 +861,8 @@
     const focusPt = chartRenderPoints[focusIdx];
 
     if (activeScrubIndex !== null && focusPt) {
-      // Vertical Scrub Crosshair
       ctx.save();
-      ctx.strokeStyle = "rgba(241, 245, 249, 0.28)";
+      ctx.strokeStyle = "rgba(244, 248, 251, 0.42)";
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 3]);
       ctx.beginPath();
@@ -793,40 +873,37 @@
     }
 
     if (focusPt) {
-      // Halo + Core Dot
       ctx.beginPath();
-      ctx.arc(focusPt.x, focusPt.y, 7, 0, Math.PI * 2);
-      ctx.fillStyle = isPositive
-        ? "rgba(56, 189, 248, 0.22)"
-        : "rgba(251, 113, 133, 0.22)";
+      ctx.arc(focusPt.x, focusPt.y, 7.2, 0, Math.PI * 2);
+      ctx.fillStyle = "rgba(244, 248, 251, 0.22)";
       ctx.fill();
 
       ctx.beginPath();
       ctx.arc(focusPt.x, focusPt.y, 3.6, 0, Math.PI * 2);
-      ctx.fillStyle = strokeColor;
+      ctx.fillStyle = "#f4f8fb";
       ctx.fill();
-      ctx.lineWidth = 1.5;
-      ctx.strokeStyle = "#ffffff";
+      ctx.lineWidth = 1.6;
+      ctx.strokeStyle = "#1b3d58";
       ctx.stroke();
     }
 
     // X-axis Date Labels
-    ctx.fillStyle = "rgba(148, 163, 184, 0.68)";
+    ctx.fillStyle = "rgba(155, 180, 201, 0.82)";
     ctx.textBaseline = "bottom";
-    const showYear = activeRange === "1y";
+    const showYear = activeRange === "1y" || activeRange === "all";
 
     if (chartRenderPoints.length === 1) {
       ctx.textAlign = "center";
       ctx.fillText(
         formatShortDate(chartRenderPoints[0].date, showYear),
         chartRenderPoints[0].x,
-        height - 3
+        height - 2
       );
     } else if (chartRenderPoints.length >= 2) {
       const first = chartRenderPoints[0];
       const last = chartRenderPoints[chartRenderPoints.length - 1];
       ctx.textAlign = "left";
-      ctx.fillText(formatShortDate(first.date, showYear), padLeft, height - 3);
+      ctx.fillText(formatShortDate(first.date, showYear), padLeft, height - 2);
 
       if (spanT >= 3 * 86400000) {
         const midDateStr = formatDateFromObj(new Date((minT + maxT) / 2));
@@ -834,7 +911,7 @@
         ctx.fillText(
           formatShortDate(midDateStr, showYear),
           padLeft + plotW / 2,
-          height - 3
+          height - 2
         );
       }
 
@@ -842,17 +919,50 @@
       ctx.fillText(
         formatShortDate(last.date, showYear),
         padLeft + plotW,
-        height - 3
+        height - 2
       );
     }
 
     ctx.restore();
   }
 
+  /* -------------------- Page 2: Past Cautionary Cases Rendering -------------------- */
+
+  function extractDrawdownBadge(text) {
+    const m = /(-\d+(?:\.\d+)?%)/.exec(String(text || ""));
+    return m ? m[1] : null;
+  }
+
+  function renderCasesList() {
+    el.casesCountBadge.textContent = `共 ${cases.length} 条 · 点击可编辑`;
+
+    if (cases.length === 0) {
+      el.casesList.innerHTML = `<div class="history-empty">暂无过往案例，点击下方「+」新增或从 Excel 导入</div>`;
+      return;
+    }
+
+    el.casesList.innerHTML = cases
+      .map((c) => {
+        const dd = extractDrawdownBadge(c.content);
+        const ddHtml = dd ? `<span class="case-drawdown-tag">${escapeHtml(dd)}</span>` : "";
+        return `
+          <article class="case-tile" data-case-id="${escapeHtml(c.id)}">
+            <div class="case-tile-head">
+              <span class="case-period-badge">${escapeHtml(c.period)}</span>
+              <div class="case-meta-right">${ddHtml}</div>
+            </div>
+            <p class="case-tile-body">${escapeHtml(c.content)}</p>
+          </article>
+        `;
+      })
+      .join("");
+  }
+
   function refreshAllUI() {
     activeScrubIndex = null;
     updateSummaryHeader(null);
     renderChart();
+    renderCasesList();
   }
 
   /* -------------------- Interactive Chart Scrubbing -------------------- */
@@ -886,7 +996,7 @@
     }
   }
 
-  /* -------------------- Modal & History Interactions -------------------- */
+  /* -------------------- Modals (NAV Entry, Case Edit, Excel/History) -------------------- */
 
   function setSignButton(btn, sign) {
     if (sign >= 0) {
@@ -917,9 +1027,7 @@
     el.entryModal.classList.remove("hidden");
 
     if (focusNote) {
-      setTimeout(() => {
-        el.inputNote.focus();
-      }, 60);
+      setTimeout(() => el.inputNote.focus(), 60);
     }
   }
 
@@ -963,9 +1071,35 @@
     el.entryModal.classList.add("hidden");
   }
 
+  function openCaseModal(caseId = null) {
+    el.caseErrorMsg.classList.add("hidden");
+    const existing = caseId ? cases.find((c) => c.id === caseId) : null;
+
+    if (existing) {
+      editingCaseId = existing.id;
+      el.caseModalTitle.textContent = "编辑过往案例";
+      el.inputCasePeriod.value = existing.period;
+      el.inputCaseContent.value = existing.content;
+      el.btnDeleteCase.classList.remove("hidden");
+    } else {
+      editingCaseId = null;
+      el.caseModalTitle.textContent = "新增过往案例";
+      el.inputCasePeriod.value = "";
+      el.inputCaseContent.value = "";
+      el.btnDeleteCase.classList.add("hidden");
+    }
+
+    el.caseModal.classList.remove("hidden");
+  }
+
+  function closeCaseModal() {
+    editingCaseId = null;
+    el.caseModal.classList.add("hidden");
+  }
+
   function renderHistoryList() {
     if (records.length === 0) {
-      el.historyList.innerHTML = `<div class="history-empty">暂无本地记录</div>`;
+      el.historyList.innerHTML = `<div class="history-empty">暂无本地净值记录</div>`;
       return;
     }
 
@@ -1010,7 +1144,7 @@
   }
 
   function hideImportPreview() {
-    pendingImportRecords = null;
+    pendingImportPayload = null;
     el.importPreviewBox.classList.add("hidden");
   }
 
@@ -1018,7 +1152,6 @@
     const mime = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
     const blob = new Blob([bytes], { type: mime });
 
-    // On iOS / iPhone standalone PWA, prefer native Share / "Save to Files" sheet
     const isIOS =
       /iPad|iPhone|iPod/.test(navigator.userAgent) ||
       (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1) ||
@@ -1062,10 +1195,65 @@
     el.historyModal.classList.add("hidden");
   }
 
+  /* -------------------- Dual-Page Horizontal Sync & Vertical Lock -------------------- */
+
+  function syncActivePageIndicator(idx) {
+    if (idx === activePageIndex) return;
+    activePageIndex = idx;
+    el.pagePills.forEach((pill) => {
+      pill.classList.toggle("active", Number(pill.dataset.page) === activePageIndex);
+    });
+  }
+
+  function scrollToPage(idx) {
+    const w = el.pagesViewport.clientWidth || 1;
+    el.pagesViewport.scrollTo({
+      left: idx * w,
+      behavior: "smooth"
+    });
+    syncActivePageIndicator(idx);
+  }
+
   /* -------------------- Event Listeners -------------------- */
 
   function bindEvents() {
-    // Range Tabs
+    // Prevent vertical rubber-band scrolling anywhere outside designated scrollable lists
+    document.addEventListener(
+      "touchmove",
+      (e) => {
+        if (
+          e.target.closest("#casesList") ||
+          e.target.closest("#historyList") ||
+          e.target.closest(".case-textarea")
+        ) {
+          return;
+        }
+        // Allow horizontal page swipe inside pagesViewport (handled natively), block vertical page bounce
+        if (!e.target.closest("#pagesViewport") && !e.target.closest("input")) {
+          e.preventDefault();
+        }
+      },
+      { passive: false }
+    );
+
+    // Page Switcher Pills & Horizontal Scroll Listener
+    el.pagePills.forEach((pill) => {
+      pill.addEventListener("click", () => {
+        scrollToPage(Number(pill.dataset.page) || 0);
+      });
+    });
+
+    el.pagesViewport.addEventListener(
+      "scroll",
+      () => {
+        const w = el.pagesViewport.clientWidth || 1;
+        const idx = Math.round(el.pagesViewport.scrollLeft / w);
+        syncActivePageIndicator(Math.min(1, Math.max(0, idx)));
+      },
+      { passive: true }
+    );
+
+    // 5 Time Range Tabs
     el.rangeTabs.forEach((tab) => {
       tab.addEventListener("click", () => {
         const nextRange = tab.dataset.range;
@@ -1076,11 +1264,13 @@
           t.classList.toggle("active", isActive);
           t.setAttribute("aria-selected", String(isActive));
         });
-        refreshAllUI();
+        activeScrubIndex = null;
+        updateSummaryHeader(null);
+        renderChart();
       });
     });
 
-    // Chart Touch / Mouse Scrubbing
+    // Chart Touch / Mouse Scrubbing (isolated from horizontal page swipe)
     let isPointerDown = false;
     el.navCanvas.addEventListener("mousedown", (e) => {
       isPointerDown = true;
@@ -1102,6 +1292,7 @@
     el.navCanvas.addEventListener(
       "touchstart",
       (e) => {
+        e.stopPropagation();
         if (e.touches.length === 1) {
           handleScrubAtClientX(e.touches[0].clientX);
         }
@@ -1111,26 +1302,40 @@
     el.navCanvas.addEventListener(
       "touchmove",
       (e) => {
+        e.stopPropagation();
+        if (e.cancelable) e.preventDefault();
         if (e.touches.length === 1) {
           handleScrubAtClientX(e.touches[0].clientX);
         }
       },
-      { passive: true }
+      { passive: false }
     );
     el.navCanvas.addEventListener("touchend", clearScrub);
     el.navCanvas.addEventListener("touchcancel", clearScrub);
 
-    window.addEventListener("resize", () => {
-      renderChart();
+    if (typeof ResizeObserver !== "undefined") {
+      new ResizeObserver(() => renderChart()).observe(el.chartStage);
+    } else {
+      window.addEventListener("resize", () => renderChart());
+    }
+
+    // Contextual Bottom + Button (Page 0 -> NAV Entry, Page 1 -> Add Case)
+    el.btnOpenAdd.addEventListener("click", () => {
+      if (activePageIndex === 1) {
+        openCaseModal(null);
+      } else {
+        openEntryModal(null, false, false);
+      }
     });
 
-    // Open / Close Entry Modal & Quick Note Edit
-    el.btnOpenAdd.addEventListener("click", () => openEntryModal(null, false, false));
+    // Quick Note Edit on Chart Card
     el.btnQuickNote.addEventListener("click", () => {
       if (currentSummaryDate) {
         openEntryModal(currentSummaryDate, false, true);
       }
     });
+
+    // NAV Entry Modal Events
     el.btnPrevRecordDate.addEventListener("click", () => stepModalRecordedDate(-1));
     el.btnNextRecordDate.addEventListener("click", () => stepModalRecordedDate(1));
     el.btnCloseModal.addEventListener("click", closeEntryModal);
@@ -1148,7 +1353,6 @@
       refreshModalBaselineUI(false);
     });
 
-    // Input Sanitization & Sign Toggles
     el.signPrincipal.addEventListener("click", () => {
       principalSign *= -1;
       setSignButton(el.signPrincipal, principalSign);
@@ -1162,7 +1366,7 @@
     });
 
     el.inputNetValue.addEventListener("input", () => {
-      const cleaned = sanitizeDecimalString(el.inputNetValue.value, false);
+      const cleaned = sanitizeDecimalString(el.inputNetValue.value);
       if (el.inputNetValue.value !== cleaned) el.inputNetValue.value = cleaned;
       updateLivePreview();
     });
@@ -1176,7 +1380,7 @@
         principalSign = 1;
         setSignButton(el.signPrincipal, 1);
       }
-      const cleaned = sanitizeDecimalString(raw, false);
+      const cleaned = sanitizeDecimalString(raw);
       if (el.inputPrincipalDelta.value !== cleaned) {
         el.inputPrincipalDelta.value = cleaned;
       }
@@ -1192,14 +1396,13 @@
         creditSign = 1;
         setSignButton(el.signCredit, 1);
       }
-      const cleaned = sanitizeDecimalString(raw, false);
+      const cleaned = sanitizeDecimalString(raw);
       if (el.inputCreditDelta.value !== cleaned) {
         el.inputCreditDelta.value = cleaned;
       }
       updateLivePreview();
     });
 
-    // Confirm Entry
     el.entryForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       const res = evaluateFormState();
@@ -1230,7 +1433,60 @@
       refreshAllUI();
     });
 
-    // History & Excel Data Management
+    // Page 2 Past Cases Click & Modal Events
+    el.casesList.addEventListener("click", (e) => {
+      const tile = e.target.closest(".case-tile[data-case-id]");
+      if (!tile) return;
+      openCaseModal(tile.dataset.caseId);
+    });
+
+    el.btnCloseCaseModal.addEventListener("click", closeCaseModal);
+    el.caseModal.addEventListener("click", (e) => {
+      if (e.target === el.caseModal) closeCaseModal();
+    });
+
+    el.caseForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const period = el.inputCasePeriod.value.trim();
+      const content = el.inputCaseContent.value.trim();
+
+      if (!content) {
+        el.caseErrorMsg.textContent = "请输入过往案例内容";
+        el.caseErrorMsg.classList.remove("hidden");
+        return;
+      }
+
+      if (editingCaseId) {
+        const idx = cases.findIndex((c) => c.id === editingCaseId);
+        if (idx >= 0) {
+          cases[idx] = {
+            ...cases[idx],
+            period: period || "历史",
+            content
+          };
+        }
+      } else {
+        cases.push({
+          id: `case_${Date.now()}`,
+          period: period || "历史",
+          content
+        });
+      }
+
+      await saveLocalCases();
+      closeCaseModal();
+      renderCasesList();
+    });
+
+    el.btnDeleteCase.addEventListener("click", async () => {
+      if (!editingCaseId) return;
+      cases = cases.filter((c) => c.id !== editingCaseId);
+      await saveLocalCases();
+      closeCaseModal();
+      renderCasesList();
+    });
+
+    // History & Unified Excel Data Management
     el.btnHistory.addEventListener("click", openHistoryModal);
     el.btnCloseHistory.addEventListener("click", closeHistoryModal);
     el.historyModal.addEventListener("click", (e) => {
@@ -1260,10 +1516,10 @@
 
     el.btnDownloadTemplate.addEventListener("click", async () => {
       try {
-        const bytes = window.TrackingExcel.createTemplateBytes();
+        const bytes = window.TrackingExcel.createTemplateBytes([], []);
         const saved = await saveOrShareXlsx(bytes, "tracking_template.xlsx");
         if (saved) {
-          showExcelStatus("已生成 Excel 模板（tracking_template.xlsx）", false);
+          showExcelStatus("已生成包含「净值记录」与「过往案例」双表的 Excel 模板", false);
         }
       } catch (err) {
         showExcelStatus("模板生成失败：" + (err.message || "未知错误"), true);
@@ -1271,16 +1527,19 @@
     });
 
     el.btnExportExcel.addEventListener("click", async () => {
-      if (records.length === 0) {
-        showExcelStatus("当前暂无记录可导出，可先下载 Excel 模板填写", true);
+      if (records.length === 0 && cases.length === 0) {
+        showExcelStatus("当前暂无数据可导出，可先下载 Excel 模板填写", true);
         return;
       }
       try {
-        const bytes = window.TrackingExcel.createExportBytes(records);
+        const bytes = window.TrackingExcel.createExportBytes(records, cases);
         const filename = `tracking-${getLocalTodayStr()}.xlsx`;
         const saved = await saveOrShareXlsx(bytes, filename);
         if (saved) {
-          showExcelStatus(`已导出 ${records.length} 条记录（${filename}）`, false);
+          showExcelStatus(
+            `已导出 ${records.length} 条净值与 ${cases.length} 条案例（${filename}）`,
+            false
+          );
         }
       } catch (err) {
         showExcelStatus("导出 Excel 失败：" + (err.message || "未知错误"), true);
@@ -1295,27 +1554,48 @@
 
       try {
         const buf = await file.arrayBuffer();
-        const extracted = normalizeRecords(
-          window.TrackingExcel.parseExcelBuffer(buf, file.name)
-        );
+        const parsed = window.TrackingExcel.parseWorkbookBuffer(buf, file.name);
+        const extractedRecs = normalizeRecords(parsed.records);
+        const extractedCases = normalizeCases(parsed.cases);
 
-        if (extracted.length === 0) {
+        if (extractedRecs.length === 0 && extractedCases.length === 0) {
           showExcelStatus(
-            "未识别到有效记录，请确认表头包含「日期、净值、本金、信用」且本金+信用 > 0",
+            "未识别到有效净值记录或过往案例，请检查表头格式",
             true
           );
           return;
         }
 
-        pendingImportRecords = extracted;
-        const first = extracted[0];
-        const last = extracted[extracted.length - 1];
-        const noteCount = extracted.filter((r) => r.note && r.note.length > 0).length;
-        const lastNav = computeUnitNav(last).toFixed(4);
+        pendingImportPayload = {
+          records: extractedRecs,
+          cases: extractedCases,
+          hasRecordsSheet: parsed.hasRecordsSheet,
+          hasCasesSheet: parsed.hasCasesSheet
+        };
+
+        const summaryParts = [];
+        if (extractedRecs.length > 0) {
+          const noteCount = extractedRecs.filter((r) => r.note && r.note.length > 0).length;
+          summaryParts.push(
+            `<strong>${extractedRecs.length}</strong> 条净值记录` +
+              (noteCount > 0 ? `（含 ${noteCount} 条备注）` : "")
+          );
+        }
+        if (extractedCases.length > 0) {
+          summaryParts.push(`<strong>${extractedCases.length}</strong> 条过往案例`);
+        }
+
+        let rangeLine = "";
+        if (extractedRecs.length > 0) {
+          const first = extractedRecs[0];
+          const last = extractedRecs[extractedRecs.length - 1];
+          const lastNav = computeUnitNav(last).toFixed(4);
+          rangeLine = `<br>净值区间：${first.date} 至 ${last.date} · 最新单位净值 <strong>${lastNav}</strong>`;
+        }
+
         el.importPreviewText.innerHTML =
-          `已从 <strong>${escapeHtml(file.name)}</strong> 识别 <strong>${extracted.length}</strong> 条记录` +
-          (noteCount > 0 ? `（含 <strong>${noteCount}</strong> 条备注）` : "") +
-          `<br>区间：${first.date} 至 ${last.date} · 最新单位净值 <strong>${lastNav}</strong>`;
+          `已从 <strong>${escapeHtml(file.name)}</strong> 识别：${summaryParts.join("、")}` +
+          rangeLine;
         el.importPreviewBox.classList.remove("hidden");
       } catch (err) {
         showExcelStatus(err.message || "无法解析该 Excel 文件", true);
@@ -1325,33 +1605,69 @@
     });
 
     el.btnConfirmMerge.addEventListener("click", async () => {
-      if (!pendingImportRecords || pendingImportRecords.length === 0) return;
-      const count = pendingImportRecords.length;
-      const mergedMap = new Map(records.map((r) => [r.date, r]));
-      for (const item of pendingImportRecords) {
-        const prev = mergedMap.get(item.date);
-        mergedMap.set(item.date, {
-          ...item,
-          note: item.note !== "" ? item.note : prev && prev.note ? prev.note : ""
-        });
+      if (!pendingImportPayload) return;
+      const { records: inRecs, cases: inCases } = pendingImportPayload;
+
+      if (inRecs.length > 0) {
+        const mergedMap = new Map(records.map((r) => [r.date, r]));
+        for (const item of inRecs) {
+          const prev = mergedMap.get(item.date);
+          mergedMap.set(item.date, {
+            ...item,
+            note: item.note !== "" ? item.note : prev && prev.note ? prev.note : ""
+          });
+        }
+        records = Array.from(mergedMap.values());
+        await saveLocalRecords();
       }
-      records = Array.from(mergedMap.values());
-      await saveLocalRecords();
+
+      if (inCases.length > 0) {
+        const existingKeys = new Set(
+          cases.map((c) => `${c.period}::${c.content}`)
+        );
+        for (const c of inCases) {
+          const key = `${c.period}::${c.content}`;
+          if (!existingKeys.has(key)) {
+            cases.push(c);
+            existingKeys.add(key);
+          }
+        }
+        await saveLocalCases();
+      }
+
+      const msgParts = [];
+      if (inRecs.length > 0) msgParts.push(`${inRecs.length} 条净值`);
+      if (inCases.length > 0) msgParts.push(`${inCases.length} 条案例`);
+
       hideImportPreview();
       renderHistoryList();
       refreshAllUI();
-      showExcelStatus(`已合并导入 ${count} 条 Excel 记录`, false);
+      showExcelStatus(`已合并导入 ${msgParts.join("、")}`, false);
     });
 
     el.btnConfirmReplace.addEventListener("click", async () => {
-      if (!pendingImportRecords || pendingImportRecords.length === 0) return;
-      const count = pendingImportRecords.length;
-      records = [...pendingImportRecords];
-      await saveLocalRecords();
+      if (!pendingImportPayload) return;
+      const { records: inRecs, cases: inCases, hasRecordsSheet, hasCasesSheet } =
+        pendingImportPayload;
+
+      if (hasRecordsSheet || inRecs.length > 0) {
+        records = [...inRecs];
+        await saveLocalRecords();
+      }
+
+      if (hasCasesSheet || inCases.length > 0) {
+        cases = [...inCases];
+        await saveLocalCases();
+      }
+
+      const msgParts = [];
+      if (inRecs.length > 0) msgParts.push(`${inRecs.length} 条净值`);
+      if (inCases.length > 0) msgParts.push(`${inCases.length} 条案例`);
+
       hideImportPreview();
       renderHistoryList();
       refreshAllUI();
-      showExcelStatus(`已覆盖导入 ${count} 条 Excel 记录`, false);
+      showExcelStatus(`已覆盖导入 ${msgParts.join("、")}`, false);
     });
 
     el.btnCancelImport.addEventListener("click", () => {
@@ -1373,7 +1689,7 @@
 
   async function init() {
     bindEvents();
-    await loadLocalRecords();
+    await loadLocalData();
     refreshAllUI();
     registerServiceWorker();
   }

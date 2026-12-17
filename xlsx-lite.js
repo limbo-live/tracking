@@ -566,11 +566,15 @@
         cells: [{ type: "str", v: "7. 备注：选填，可记录当日交易纪律复盘、止损情况或资金说明，导入 App 后同步显示并可随时编辑。" }]
       },
       {
-        r: 11,
-        cells: [{ type: "str", v: "填写示例（仅供参考，本页不会被导入）：", s: 5 }]
+        r: 10,
+        cells: [{ type: "str", v: "8. 第二个工作表「过往案例」可用于维护历史重大亏损/复盘教训（包含「时间」与「过往案例」两列），同样支持双向导入导出。" }]
       },
       {
         r: 12,
+        cells: [{ type: "str", v: "填写示例（仅供参考，本说明页不会被导入）：", s: 5 }]
+      },
+      {
+        r: 13,
         ht: 24,
         cells: [
           { type: "str", v: "日期", s: 1 },
@@ -582,34 +586,78 @@
         ]
       },
       {
-        r: 13,
+        r: 14,
         ht: 22,
         cells: [
-          { type: "str", v: "2026-11-06", s: 2 },
-          { type: "number", v: 6200, s: 3 },
-          { type: "number", v: 6200, s: 3 },
+          { type: "str", v: "2026-01-01", s: 2 },
+          { type: "number", v: 10000, s: 3 },
+          { type: "number", v: 10000, s: 3 },
           { type: "number", v: 0, s: 3 },
-          { type: "formula", f: "IF((C13+D13)>0,B13/(C13+D13),\"\")", v: 1, s: 4 },
+          { type: "formula", f: "IF((C14+D14)>0,B14/(C14+D14),\"\")", v: 1, s: 4 },
           { type: "str", v: "", s: 6 }
         ]
       },
       {
-        r: 14,
+        r: 15,
         ht: 22,
         cells: [
-          { type: "str", v: "2026-11-21", s: 2 },
-          { type: "number", v: 8570, s: 3 },
-          { type: "number", v: 6837, s: 3 },
-          { type: "number", v: 1975, s: 3 },
-          { type: "formula", f: "IF((C14+D14)>0,B14/(C14+D14),\"\")", v: 0.9725, s: 4 },
-          { type: "str", v: "未严格止损", s: 6 }
+          { type: "str", v: "2026-01-15", s: 2 },
+          { type: "number", v: 10500, s: 3 },
+          { type: "number", v: 10000, s: 3 },
+          { type: "number", v: 0, s: 3 },
+          { type: "formula", f: "IF((C15+D15)>0,B15/(C15+D15),\"\")", v: 1.05, s: 4 },
+          { type: "str", v: "示例复盘备注", s: 6 }
         ]
       }
     ];
     return buildWorksheetXml(rows, [18, 16, 16, 16, 16, 36]);
   }
 
-  function createWorkbookBytes(records, isTemplate = false) {
+  function buildCasesSheetXml(cases, isTemplate = false) {
+    const rows = [
+      {
+        r: 1,
+        ht: 25,
+        cells: [
+          { type: "str", v: "时间", s: 1 },
+          { type: "str", v: "过往案例", s: 1 }
+        ]
+      }
+    ];
+
+    const list = Array.isArray(cases) ? cases : [];
+    list.forEach((item, idx) => {
+      if (!item || (!item.period && !item.content)) return;
+      const r = idx + 2;
+      rows.push({
+        r,
+        ht: 24,
+        cells: [
+          { type: "str", v: String(item.period || "").trim(), s: 2 },
+          { type: "str", v: String(item.content || "").trim(), s: 6 }
+        ]
+      });
+    });
+
+    if (isTemplate) {
+      // Pre-format trailing rows with Text format (@) on column A so inputs like "26.10" stay literal text
+      const startR = rows.length + 1;
+      for (let r = startR; r <= 60; r++) {
+        rows.push({
+          r,
+          ht: 22,
+          cells: [
+            { type: "str", v: "", s: 2 },
+            { type: "str", v: "", s: 6 }
+          ]
+        });
+      }
+    }
+
+    return buildWorksheetXml(rows, [16, 72]);
+  }
+
+  function createWorkbookBytes(records = [], cases = [], isTemplate = false) {
     const headerRow = {
       r: 1,
       ht: 25,
@@ -674,7 +722,8 @@
     }
 
     const sheet1Xml = buildWorksheetXml(sheet1Rows, [16, 16, 16, 16, 16, 36]);
-    const sheet2Xml = buildGuideSheetXml();
+    const sheet2Xml = buildCasesSheetXml(cases, isTemplate);
+    const sheet3Xml = buildGuideSheetXml();
 
     const contentTypesXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -683,6 +732,7 @@
   <Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>
   <Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
   <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
   <Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
 </Types>`;
 
@@ -695,7 +745,8 @@
 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
   <sheets>
     <sheet name="净值记录" sheetId="1" r:id="rId1"/>
-    <sheet name="填写说明与示例" sheetId="2" r:id="rId2"/>
+    <sheet name="过往案例" sheetId="2" r:id="rId2"/>
+    <sheet name="填写说明与示例" sheetId="3" r:id="rId3"/>
   </sheets>
 </workbook>`;
 
@@ -703,7 +754,8 @@
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/>
   <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/>
-  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
+  <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet3.xml"/>
+  <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>
 </Relationships>`;
 
     return buildZip([
@@ -713,7 +765,8 @@
       { name: "xl/_rels/workbook.xml.rels", data: strToUtf8(workbookRelsXml) },
       { name: "xl/styles.xml", data: strToUtf8(buildStylesXml()) },
       { name: "xl/worksheets/sheet1.xml", data: strToUtf8(sheet1Xml) },
-      { name: "xl/worksheets/sheet2.xml", data: strToUtf8(sheet2Xml) }
+      { name: "xl/worksheets/sheet2.xml", data: strToUtf8(sheet2Xml) },
+      { name: "xl/worksheets/sheet3.xml", data: strToUtf8(sheet3Xml) }
     ]);
   }
 
@@ -1154,11 +1207,86 @@
     return Array.from(byDate.values()).sort((a, b) => a.date.localeCompare(b.date));
   }
 
-  function parseExcelBuffer(arrayBuffer, fileName = "") {
+  function cleanCasePeriod(raw) {
+    if (raw == null) return "";
+    const s = String(raw).trim();
+    if (!s) return "";
+    // Clean IEEE-754 float artifact from Excel numeric cell (e.g. "24.899999999999999" -> "24.9")
+    if (/^\d+\.\d{8,}$/.test(s)) {
+      return String(Number(Number(s).toFixed(4)));
+    }
+    return s;
+  }
+
+  function extractCasesFromGrid(grid) {
+    if (!grid || grid.length === 0) return { matchedHeader: false, cases: [] };
+
+    let headerRowIdx = -1;
+    let colPeriod = -1;
+    let colContent = -1;
+    let hasNetCol = false;
+
+    const maxScan = Math.min(grid.length, 10);
+    for (let r = 0; r < maxScan; r++) {
+      const row = grid[r] || [];
+      let candPeriod = -1;
+      let candContent = -1;
+      let rowHasNet = false;
+
+      for (let c = 0; c < row.length; c++) {
+        const tok = normalizeHeaderToken(row[c]);
+        if (!tok) continue;
+        if (/^(净值|当前净值|总净值|netvalue|equity)$/.test(tok)) {
+          rowHasNet = true;
+        }
+        if (candPeriod < 0 && /^(时间|日期|阶段|年月|年份|期间|time|period|date|when)$/.test(tok)) {
+          candPeriod = c;
+        } else if (
+          candContent < 0 &&
+          /^(过往案例|案例|案例内容|复盘案例|教训|复盘|内容|事件|描述|经验|case|cases|content|lesson|lessons|summary|detail)$/.test(tok)
+        ) {
+          candContent = c;
+        }
+      }
+
+      if (!rowHasNet && candContent >= 0) {
+        headerRowIdx = r;
+        colPeriod = candPeriod >= 0 ? candPeriod : candContent > 0 ? 0 : -1;
+        colContent = candContent;
+        hasNetCol = false;
+        break;
+      }
+      if (rowHasNet) hasNetCol = true;
+    }
+
+    if (headerRowIdx < 0 || hasNetCol) {
+      return { matchedHeader: false, cases: [] };
+    }
+
+    const cases = [];
+    for (let r = headerRowIdx + 1; r < grid.length; r++) {
+      const row = grid[r] || [];
+      const period = colPeriod >= 0 ? cleanCasePeriod(row[colPeriod]) : "";
+      const content =
+        colContent >= 0 && row[colContent] != null
+          ? String(row[colContent]).trim()
+          : "";
+      if (!period && !content) continue;
+      if (!content) continue;
+      cases.push({
+        id: `case_${Date.now()}_${r}`,
+        period: period || "历史",
+        content
+      });
+    }
+
+    return { matchedHeader: true, cases };
+  }
+
+  function parseWorkbookBuffer(arrayBuffer, fileName = "") {
     const bytes =
       arrayBuffer instanceof Uint8Array ? arrayBuffer : new Uint8Array(arrayBuffer);
 
-    // Detect PKZIP signature (0x50 0x4B 0x03 0x04) => .xlsx
     const isZip =
       bytes.length >= 4 &&
       bytes[0] === 0x50 &&
@@ -1167,43 +1295,86 @@
       bytes[3] === 0x04;
 
     if (!isZip) {
-      // Fallback: CSV / TSV text file
       const text = utf8ToStr(bytes);
       if (/\.xls$/i.test(fileName) && bytes[0] === 0xd0 && bytes[1] === 0xcf) {
         throw new Error("请将旧版 .xls 另存为 .xlsx 或 .csv 格式后再导入");
       }
       const grid = parseCsvToGrid(text);
-      return extractRecordsFromGrid(grid, false);
+      const caseRes = extractCasesFromGrid(grid);
+      if (caseRes.matchedHeader) {
+        return { records: [], cases: caseRes.cases, hasRecordsSheet: false, hasCasesSheet: true };
+      }
+      const recs = extractRecordsFromGrid(grid, false);
+      return {
+        records: recs,
+        cases: [],
+        hasRecordsSheet: recs.length > 0,
+        hasCasesSheet: false
+      };
     }
 
     const files = unzipXlsx(bytes);
     const sharedStrings = parseSharedStrings(files);
     const { date1904, sheets } = parseWorkbookMeta(files);
 
-    // Prefer non-guide sheets first (so "填写说明与示例" example rows are never imported!)
-    const orderedSheets = [...sheets].sort((a, b) => {
-      const aGuide = /说明|示例|guide|readme|help/i.test(a.name) ? 1 : 0;
-      const bGuide = /说明|示例|guide|readme|help/i.test(b.name) ? 1 : 0;
-      return aGuide - bGuide;
-    });
+    let foundRecords = [];
+    let foundCases = [];
+    let hasRecordsSheet = false;
+    let hasCasesSheet = false;
 
-    for (const sh of orderedSheets) {
+    for (const sh of sheets) {
       if (/说明|示例|guide|readme|help/i.test(sh.name)) continue;
       const xmlBytes = files.get(sh.path);
       if (!xmlBytes) continue;
       const grid = parseWorksheetGrid(xmlBytes, sharedStrings);
+
+      if (/案例|教训|case/i.test(sh.name)) {
+        hasCasesSheet = true;
+        const caseRes = extractCasesFromGrid(grid);
+        if (caseRes.cases.length > 0) {
+          foundCases = caseRes.cases;
+        }
+        continue;
+      }
+
+      const caseRes = extractCasesFromGrid(grid);
+      if (caseRes.matchedHeader) {
+        hasCasesSheet = true;
+        if (foundCases.length === 0 && caseRes.cases.length > 0) {
+          foundCases = caseRes.cases;
+        }
+        continue;
+      }
+
       const extracted = extractRecordsFromGrid(grid, date1904);
-      if (extracted.length > 0) return extracted;
+      if (/净值|记录|nav|record/i.test(sh.name) || extracted.length > 0) {
+        hasRecordsSheet = true;
+      }
+      if (foundRecords.length === 0 && extracted.length > 0) {
+        foundRecords = extracted;
+      }
     }
 
-    return [];
+    return {
+      records: foundRecords,
+      cases: foundCases,
+      hasRecordsSheet,
+      hasCasesSheet
+    };
+  }
+
+  function parseExcelBuffer(arrayBuffer, fileName = "") {
+    return parseWorkbookBuffer(arrayBuffer, fileName).records;
   }
 
   /* ==================== Public API ==================== */
 
   global.TrackingExcel = {
-    createTemplateBytes: (seedRecords = []) => createWorkbookBytes(seedRecords, true),
-    createExportBytes: (records) => createWorkbookBytes(records, false),
+    createTemplateBytes: (seedRecords = [], seedCases = []) =>
+      createWorkbookBytes(seedRecords, seedCases, true),
+    createExportBytes: (records = [], cases = []) =>
+      createWorkbookBytes(records, cases, false),
+    parseWorkbookBuffer,
     parseExcelBuffer
   };
 })(typeof globalThis !== "undefined" ? globalThis : window);
