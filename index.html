@@ -1,0 +1,280 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#090B10" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="tracking" />
+  <meta name="format-detection" content="telephone=no" />
+  <title>tracking</title>
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="icon" type="image/svg+xml" href="./icons/icon.svg" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/icon-180.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header -->
+    <header class="app-header">
+      <div class="brand-group">
+        <h1 class="app-title">tracking</h1>
+        <span class="local-badge" title="数据仅保存在本机">LOCAL · USD</span>
+      </div>
+      <button id="btnHistory" class="icon-btn" type="button" aria-label="历史记录与本地备份">
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+          <line x1="4" y1="7" x2="20" y2="7"></line>
+          <line x1="4" y1="12" x2="20" y2="12"></line>
+          <line x1="4" y1="17" x2="14" y2="17"></line>
+        </svg>
+      </button>
+    </header>
+
+    <!-- Main Scrollable Content -->
+    <main class="app-main">
+      <!-- Unit NAV Chart Card -->
+      <section class="chart-card" aria-label="单位净值曲线">
+        <div class="nav-summary">
+          <div class="nav-primary">
+            <span class="nav-caption" id="navDateLabel">单位净值</span>
+            <div class="nav-value-row">
+              <span class="nav-value" id="displayUnitNav">--</span>
+              <span class="nav-change neutral" id="displayPeriodChange">--</span>
+            </div>
+          </div>
+          <div class="nav-metrics" id="displaySubMetrics">
+            <span>净值 <strong id="metricNet">$0</strong></span>
+            <span class="dot-sep">·</span>
+            <span>本金 <strong id="metricPrincipal">$0</strong></span>
+            <span class="dot-sep">·</span>
+            <span>信用 <strong id="metricCredit">$0</strong></span>
+          </div>
+          <button id="btnQuickNote" type="button" class="nav-note-bar hidden" aria-label="查看或编辑该日备注">
+            <span class="note-dot"></span>
+            <span id="displayNoteText" class="note-text"></span>
+          </button>
+        </div>
+
+        <!-- Canvas Curve Container -->
+        <div class="chart-stage" id="chartStage">
+          <canvas id="navCanvas"></canvas>
+          <div class="chart-empty" id="chartEmpty">
+            <p class="empty-title">暂无净值数据</p>
+            <p class="empty-sub">点击下方「+」记录第一笔投资数据</p>
+          </div>
+        </div>
+
+        <!-- Time Range Tabs -->
+        <div class="range-tabs" role="tablist" aria-label="时间范围">
+          <button type="button" class="range-tab active" data-range="7d" role="tab" aria-selected="true">近一周</button>
+          <button type="button" class="range-tab" data-range="1m" role="tab" aria-selected="false">近一个月</button>
+          <button type="button" class="range-tab" data-range="3m" role="tab" aria-selected="false">近3个月</button>
+          <button type="button" class="range-tab" data-range="1y" role="tab" aria-selected="false">近1年</button>
+        </div>
+      </section>
+
+      <!-- Investment Philosophy Section -->
+      <section class="principles-card" aria-label="投资理念">
+        <ul class="principles-list">
+          <li>知行合一 不用着急</li>
+          <li>趋势大于个股 中期大于短期</li>
+          <li>只做确定性交易 且100*30=3000</li>
+          <li>设止损 个股4 etf6 “君子不立危墙之下”</li>
+          <li>逐步加减仓 单次不加超过30%</li>
+          <li>不赌财报 不赌数据</li>
+          <li>睡不着就减仓</li>
+        </ul>
+      </section>
+    </main>
+
+    <!-- Bottom Add Button Dock -->
+    <footer class="bottom-dock">
+      <button id="btnOpenAdd" class="fab-add" type="button" aria-label="新增或更新净值记录">
+        <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+          <line x1="12" y1="5" x2="12" y2="19"></line>
+          <line x1="5" y1="12" x2="19" y2="12"></line>
+        </svg>
+      </button>
+    </footer>
+  </div>
+
+  <!-- Add / Update Record Modal -->
+  <div id="entryModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modalDateInput">
+    <div class="modal-sheet">
+      <!-- Top Date Bar (Default today, editable, with quick prev/next recorded date steppers) -->
+      <div class="modal-top-bar">
+        <div class="date-nav-group">
+          <button id="btnPrevRecordDate" class="date-step-btn" type="button" title="切换到上一条已记录日期" aria-label="上一条记录日期">‹</button>
+          <label class="date-picker-pill" for="modalDateInput">
+            <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+              <line x1="16" y1="2" x2="16" y2="6"></line>
+              <line x1="8" y1="2" x2="8" y2="6"></line>
+              <line x1="3" y1="10" x2="21" y2="10"></line>
+            </svg>
+            <input id="modalDateInput" type="date" class="date-input" />
+          </label>
+          <button id="btnNextRecordDate" class="date-step-btn" type="button" title="切换到下一条记录或今日" aria-label="下一条记录日期">›</button>
+        </div>
+        <button id="btnCloseModal" class="modal-close-btn" type="button" aria-label="关闭">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Modal Body Split into Upper Half and Lower Half -->
+      <form id="entryForm" class="entry-form" novalidate>
+        <!-- Upper Half: Current Net Value -> Updated Net Value Input -->
+        <div class="split-half upper-half">
+          <div class="state-block">
+            <span class="field-label">当前净值</span>
+            <span class="field-current" id="baseNetValue">$0.00</span>
+          </div>
+          <div class="flow-arrow" aria-hidden="true">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <line x1="5" y1="12" x2="19" y2="12"></line>
+              <polyline points="13 6 19 12 13 18"></polyline>
+            </svg>
+          </div>
+          <div class="input-block">
+            <div class="currency-input-wrap">
+              <span class="currency-prefix">$</span>
+              <input
+                id="inputNetValue"
+                type="text"
+                inputmode="decimal"
+                autocomplete="off"
+                placeholder="更新净值"
+                aria-label="更新后净值（美元）"
+              />
+            </div>
+          </div>
+        </div>
+
+        <div class="half-divider" role="separator"></div>
+
+        <!-- Lower Half: Left (Principal -> Added Capital) | Right (Credit -> Added Capital) -->
+        <div class="split-half lower-half">
+          <!-- Left: Principal -->
+          <div class="capital-pane">
+            <div class="state-mini">
+              <span class="field-label">本金</span>
+              <span class="field-current-sm" id="basePrincipal">$0</span>
+            </div>
+            <div class="flow-arrow-sm" aria-hidden="true">→</div>
+            <div class="delta-input-wrap">
+              <button type="button" id="signPrincipal" class="sign-toggle plus" aria-label="切换本金增减方向">+</button>
+              <input
+                id="inputPrincipalDelta"
+                type="text"
+                inputmode="decimal"
+                autocomplete="off"
+                placeholder="新增"
+                aria-label="本金新增资金（美元）"
+              />
+            </div>
+          </div>
+
+          <!-- Right: Credit -->
+          <div class="capital-pane">
+            <div class="state-mini">
+              <span class="field-label">信用</span>
+              <span class="field-current-sm" id="baseCredit">$0</span>
+            </div>
+            <div class="flow-arrow-sm" aria-hidden="true">→</div>
+            <div class="delta-input-wrap">
+              <button type="button" id="signCredit" class="sign-toggle plus" aria-label="切换信用增减方向">+</button>
+              <input
+                id="inputCreditDelta"
+                type="text"
+                inputmode="decimal"
+                autocomplete="off"
+                placeholder="新增"
+                aria-label="信用新增资金（美元）"
+              />
+            </div>
+          </div>
+        </div>
+
+        <!-- Note / Remark Field -->
+        <div class="note-field-box">
+          <label class="note-field-label" for="inputNote">备注</label>
+          <input
+            id="inputNote"
+            type="text"
+            maxlength="240"
+            autocomplete="off"
+            placeholder="选填：记录交易复盘、止损执行或资金说明"
+            aria-label="当日备注"
+          />
+        </div>
+
+        <!-- Live Calculation Preview & Validation Feedback -->
+        <div class="calc-preview" id="calcPreview">
+          单位净值预览：<strong id="previewUnitNav">--</strong>
+        </div>
+
+        <!-- Bottom Confirm Button -->
+        <button id="btnConfirmEntry" type="submit" class="btn-confirm">确认</button>
+      </form>
+    </div>
+  </div>
+
+      <!-- History & Excel Data Management Modal -->
+  <div id="historyModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-label="Excel导入导出与历史记录">
+    <div class="modal-sheet history-sheet">
+      <div class="modal-top-bar">
+        <h2 class="sheet-title">数据管理 · Excel 与历史记录</h2>
+        <button id="btnCloseHistory" class="modal-close-btn" type="button" aria-label="关闭">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+            <line x1="18" y1="6" x2="6" y2="18"></line>
+            <line x1="6" y1="6" x2="18" y2="18"></line>
+          </svg>
+        </button>
+      </div>
+
+      <!-- Excel Actions Grid -->
+      <div class="excel-panel">
+        <div class="backup-bar">
+          <button id="btnDownloadTemplate" type="button" class="ghost-btn">
+            下载 Excel 模板
+          </button>
+          <button id="btnExportExcel" type="button" class="ghost-btn accent-btn">
+            导出 Excel
+          </button>
+          <label class="ghost-btn accent-btn file-label">
+            导入 Excel
+            <input
+              id="inputImportExcel"
+              type="file"
+              accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv"
+              hidden
+            />
+          </label>
+        </div>
+
+        <!-- Import Recognition Preview Banner -->
+        <div id="importPreviewBox" class="import-preview-box hidden">
+          <div class="import-preview-text" id="importPreviewText"></div>
+          <div class="import-preview-actions">
+            <button id="btnConfirmMerge" type="button" class="mini-action-btn primary">合并导入</button>
+            <button id="btnConfirmReplace" type="button" class="mini-action-btn warn">覆盖导入</button>
+            <button id="btnCancelImport" type="button" class="mini-action-btn">取消</button>
+          </div>
+        </div>
+
+        <!-- Status Feedback Toast -->
+        <div id="excelStatusMsg" class="excel-status-msg hidden"></div>
+      </div>
+
+      <div id="historyList" class="history-list"></div>
+    </div>
+  </div>
+
+  <script src="./xlsx-lite.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
