@@ -58,18 +58,11 @@
             <div class="nav-metrics" id="displaySubMetrics">
               <span>净值 <strong id="metricNet">$0</strong></span>
               <span class="dot-sep">·</span>
-              <span>本金 <strong id="metricPrincipal">$0</strong></span>
-              <span class="dot-sep">·</span>
-              <span>信用 <strong id="metricCredit">$0</strong></span>
+              <span>cost <strong id="metricCost">$0</strong><span class="cost-breakdown">（本金 <strong id="metricPrincipal">$0</strong> 信用 <strong id="metricCredit">$0</strong>）</span></span>
             </div>
 
-            <!-- Fixed single-line slot prevents any vertical jump while scrubbing -->
-            <div class="note-slot">
-              <button id="btnQuickNote" type="button" class="nav-note-bar hidden" aria-label="查看或编辑该日备注">
-                <span class="note-dot"></span>
-                <span id="displayNoteText" class="note-text"></span>
-              </button>
-            </div>
+            <!-- Read-only remark line (shown only when the viewed date has a saved remark; no add button) -->
+            <div id="displayNoteReadout" class="nav-note-readout hidden"></div>
           </div>
 
           <!-- Canvas Curve Container -->

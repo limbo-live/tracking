@@ -46,10 +46,10 @@
     displayUnitNav: document.getElementById("displayUnitNav"),
     displayPeriodChange: document.getElementById("displayPeriodChange"),
     metricNet: document.getElementById("metricNet"),
+    metricCost: document.getElementById("metricCost"),
     metricPrincipal: document.getElementById("metricPrincipal"),
     metricCredit: document.getElementById("metricCredit"),
-    btnQuickNote: document.getElementById("btnQuickNote"),
-    displayNoteText: document.getElementById("displayNoteText"),
+    displayNoteReadout: document.getElementById("displayNoteReadout"),
     chartStage: document.getElementById("chartStage"),
     navCanvas: document.getElementById("navCanvas"),
     chartEmpty: document.getElementById("chartEmpty"),
@@ -558,9 +558,10 @@
       el.displayPeriodChange.textContent = "--";
       el.displayPeriodChange.className = "nav-change neutral";
       el.metricNet.textContent = "$0";
+      el.metricCost.textContent = "$0";
       el.metricPrincipal.textContent = "$0";
       el.metricCredit.textContent = "$0";
-      el.btnQuickNote.classList.add("hidden");
+      el.displayNoteReadout.classList.add("hidden");
       return;
     }
 
@@ -579,25 +580,27 @@
       el.navDateLabel.textContent = `单位净值 · 最新 ${latestRecord.date}`;
     }
 
+    const totalCost = round2(target.principal + target.credit);
     el.displayUnitNav.textContent = formatUnitNav(target.unitNav);
     el.metricNet.textContent = formatUSD(target.netValue);
+    el.metricCost.textContent = formatUSD(totalCost);
     el.metricPrincipal.textContent = formatUSD(target.principal);
     el.metricCredit.textContent = formatUSD(target.credit);
 
-    if (target.synthetic) {
-      currentSummaryDate = latestRecord.date;
-      el.btnQuickNote.classList.add("hidden");
+    currentSummaryDate = target.synthetic ? latestRecord.date : target.date;
+    const seriesHasNotes = series.some((s) => !s.synthetic && s.note && s.note.trim());
+    const noteStr = !target.synthetic && target.note ? target.note.trim() : "";
+
+    if (!seriesHasNotes) {
+      el.displayNoteReadout.classList.add("hidden");
+      el.displayNoteReadout.classList.remove("invisible-slot");
+    } else if (noteStr) {
+      el.displayNoteReadout.classList.remove("hidden", "invisible-slot");
+      el.displayNoteReadout.textContent = noteStr;
     } else {
-      currentSummaryDate = target.date;
-      el.btnQuickNote.classList.remove("hidden");
-      const noteStr = (target.note || "").trim();
-      if (noteStr) {
-        el.btnQuickNote.classList.remove("empty-note");
-        el.displayNoteText.textContent = noteStr;
-      } else {
-        el.btnQuickNote.classList.add("empty-note");
-        el.displayNoteText.textContent = `+ 添加 ${target.date.slice(5)} 备注`;
-      }
+      el.displayNoteReadout.classList.remove("hidden");
+      el.displayNoteReadout.classList.add("invisible-slot");
+      el.displayNoteReadout.textContent = "·";
     }
 
     const baseNav = firstPoint.unitNav || computeUnitNav(firstPoint);
@@ -963,6 +966,7 @@
     updateSummaryHeader(null);
     renderChart();
     renderCasesList();
+    requestAnimationFrame(() => renderChart());
   }
 
   /* -------------------- Interactive Chart Scrubbing -------------------- */
@@ -1107,9 +1111,10 @@
     el.historyList.innerHTML = reversed
       .map((r) => {
         const nav = computeUnitNav(r).toFixed(4);
+        const cost = round2(r.principal + r.credit);
         const noteHtml = r.note
           ? `<div class="history-note">备注：${escapeHtml(r.note)}</div>`
-          : `<div class="history-note muted">无备注（点击备注/修改可添加）</div>`;
+          : "";
         return `
           <div class="history-item" data-date="${r.date}">
             <div class="history-info">
@@ -1118,12 +1123,11 @@
                 <span class="history-nav">单位净值 ${nav}</span>
               </div>
               <div class="history-sub">
-                净值 ${formatUSD(r.netValue)} · 本金 ${formatUSD(r.principal)} · 信用 ${formatUSD(r.credit)}
+                净值 ${formatUSD(r.netValue)} · cost ${formatUSD(cost)}（本金 ${formatUSD(r.principal)} 信用 ${formatUSD(r.credit)}）
               </div>
               ${noteHtml}
             </div>
             <div class="history-actions">
-              <button type="button" class="mini-btn" data-action="note" data-date="${r.date}">备注</button>
               <button type="button" class="mini-btn" data-action="edit" data-date="${r.date}">修改</button>
               <button type="button" class="mini-btn danger" data-action="delete" data-date="${r.date}">删除</button>
             </div>
@@ -1325,13 +1329,6 @@
         openCaseModal(null);
       } else {
         openEntryModal(null, false, false);
-      }
-    });
-
-    // Quick Note Edit on Chart Card
-    el.btnQuickNote.addEventListener("click", () => {
-      if (currentSummaryDate) {
-        openEntryModal(currentSummaryDate, false, true);
       }
     });
 

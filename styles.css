@@ -60,7 +60,6 @@ body {
   padding: 0;
   width: 100%;
   height: 100%;
-  height: 100dvh;
   overflow: hidden;
   overscroll-behavior: none;
   background: linear-gradient(180deg, var(--lake-horizon) 0%, var(--lake-mid) 52%, var(--lake-deep) 100%);
@@ -71,16 +70,26 @@ body {
   user-select: none;
 }
 
+/* Fixed edge-to-edge shell prevents iOS standalone 100dvh bottom blank gap */
 .app-shell {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  left: 0;
   max-width: 480px;
   width: 100%;
-  height: 100%;
-  height: 100dvh;
   margin: 0 auto;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  padding-top: calc(env(safe-area-inset-top, 0px) + 8px);
+  padding-top: calc(env(safe-area-inset-top, 12px) + 18px);
+}
+
+@media (display-mode: standalone) {
+  .app-shell {
+    padding-top: calc(env(safe-area-inset-top, 54px) + 20px);
+  }
 }
 
 /* ==================== Top Header ==================== */
@@ -90,8 +99,10 @@ body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 4px 16px 10px;
+  padding: 2px 16px 12px;
   gap: 8px;
+  position: relative;
+  z-index: 5;
 }
 
 .brand-group {
@@ -117,17 +128,15 @@ body {
   color: var(--snow-peak);
 }
 
-/* Segmented Dual-Page Switcher */
+/* Segmented Dual-Page Switcher (solid crisp rendering, no nested top backdrop-blur) */
 .page-switch {
   display: inline-flex;
   align-items: center;
-  background: rgba(11, 27, 41, 0.52);
+  background-color: rgba(11, 27, 41, 0.68);
   border: 1px solid var(--border-frost);
   border-radius: 999px;
-  padding: 2.5px;
+  padding: 3px;
   gap: 2px;
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
 }
 
 .page-pill {
@@ -172,10 +181,11 @@ body {
 /* ==================== Horizontal Swipe Pages ==================== */
 
 .pages-viewport {
-  flex: 1 1 auto;
+  flex: 1 1 0%;
   min-height: 0;
   width: 100%;
   display: flex;
+  align-items: stretch;
   overflow-x: auto;
   overflow-y: hidden;
   scroll-snap-type: x mandatory;
@@ -190,15 +200,15 @@ body {
 .page-pane {
   flex: 0 0 100%;
   width: 100%;
-  height: 100%;
+  align-self: stretch;
   min-height: 0;
   scroll-snap-align: start;
   scroll-snap-stop: always;
   overflow: hidden;
-  padding: 2px 16px 4px;
+  padding: 2px 16px 6px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 12px;
 }
 
 /* Frosted Alpine Lake Panel */
@@ -216,11 +226,11 @@ body {
 /* ==================== PAGE 1: Unit NAV Chart ==================== */
 
 .chart-card {
-  flex: 1 1 auto;
+  flex: 1 1 0%;
   min-height: 0;
   display: flex;
   flex-direction: column;
-  padding: 14px 15px 12px;
+  padding: 15px 15px 13px;
 }
 
 .nav-summary {
@@ -288,15 +298,24 @@ body {
 .nav-metrics {
   display: flex;
   flex-wrap: wrap;
-  align-items: center;
+  align-items: baseline;
   gap: 6px;
-  font-size: 11.5px;
+  font-size: clamp(11px, 3.1vw, 12px);
   color: var(--ice-shadow);
   font-variant-numeric: tabular-nums;
 }
 
 .nav-metrics strong {
   font-family: var(--font-mono);
+  font-weight: 600;
+  color: var(--snow-peak);
+}
+
+.cost-breakdown {
+  color: var(--ice-shadow);
+}
+
+.cost-breakdown strong {
   font-weight: 500;
   color: var(--snow-field);
 }
@@ -306,70 +325,39 @@ body {
   opacity: 0.7;
 }
 
-/* Fixed Single-Line Remark Slot (Lakeside Cabin Ochre Accent) */
-.note-slot {
-  height: 24px;
-  display: flex;
-  align-items: center;
-  margin-top: 2px;
-}
-
-.nav-note-bar {
-  max-width: 100%;
-  height: 23px;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 0 9px;
-  border-radius: 6px;
-  border: 1px solid rgba(216, 154, 108, 0.38);
-  background-color: rgba(216, 154, 108, 0.15);
-  color: #f7DFC8;
+/* Read-only Remark Display (only visible when a remark exists; zero add button) */
+.nav-note-readout {
+  margin-top: 3px;
+  min-height: 16px;
   font-size: 11.5px;
-  cursor: pointer;
-  overflow: hidden;
-}
-
-.nav-note-bar.empty-note {
-  border-color: var(--border-frost);
-  background-color: rgba(11, 27, 41, 0.32);
-  color: var(--ice-shadow);
-}
-
-.nav-note-bar.hidden {
-  visibility: hidden;
-  pointer-events: none;
-}
-
-.note-dot {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background-color: var(--cabin-ochre);
-  flex-shrink: 0;
-}
-
-.nav-note-bar.empty-note .note-dot {
-  background-color: var(--ridge-slate);
-}
-
-.note-text {
+  line-height: 1.35;
+  color: #f7dfc8;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-/* Flexible Canvas Stage */
+.nav-note-readout.invisible-slot {
+  visibility: hidden;
+}
+
+.nav-note-readout.hidden {
+  display: none;
+}
+
+/* Flexible Canvas Stage (absolute canvas prevents flex height collapse) */
 .chart-stage {
   position: relative;
-  flex: 1 1 auto;
-  min-height: 112px;
+  flex: 1 1 0%;
+  min-height: 130px;
   width: 100%;
-  margin: 4px 0 8px;
+  margin: 6px 0 10px;
   touch-action: none;
 }
 
 #navCanvas {
+  position: absolute;
+  inset: 0;
   width: 100%;
   height: 100%;
   display: block;
@@ -441,10 +429,10 @@ body {
 
 .principles-card {
   flex: 0 0 auto;
-  padding: 14px 16px;
+  padding: 16px 17px;
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: 7px;
   position: relative;
 }
 
@@ -617,7 +605,7 @@ body {
 .bottom-dock {
   flex: 0 0 auto;
   padding-top: 6px;
-  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 10px);
+  padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 12px);
   display: flex;
   justify-content: center;
   align-items: center;
@@ -1047,14 +1035,19 @@ body {
   gap: 10px;
 }
 
+.case-modal-actions .btn-confirm {
+  flex: 1 1 auto;
+}
+
 .btn-danger-outline {
-  flex: 0 0 84px;
-  height: 44px;
-  border-radius: 11px;
-  border: 1px solid rgba(226, 132, 109, 0.42);
+  flex: 0 0 88px;
+  height: 52px;
+  min-height: 52px;
+  border-radius: 13px;
+  border: 1px solid rgba(226, 132, 109, 0.44);
   background-color: rgba(226, 132, 109, 0.15);
   color: #f4b6a6;
-  font-size: 14.5px;
+  font-size: 15px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -1085,26 +1078,33 @@ body {
   color: #f4b6a6;
 }
 
-/* Sunlit Snow-Peak Primary Confirm Button */
+/* Plump, Tactile Snow-Peak Primary Confirm Button (fixed vertical height inside column form!) */
 .btn-confirm {
-  flex: 1;
+  flex: 0 0 auto;
   width: 100%;
-  height: 45px;
-  border: none;
-  border-radius: 11px;
-  background-color: var(--snow-peak);
+  height: 52px;
+  min-height: 52px;
+  border: 1px solid #ffffff;
+  border-radius: 13px;
+  background: linear-gradient(180deg, #fafdff 0%, #e1edf6 100%);
   color: var(--lake-deep);
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 700;
-  letter-spacing: 0.03em;
+  letter-spacing: 0.04em;
   cursor: pointer;
-  box-shadow: 0 6px 18px rgba(7, 17, 27, 0.32);
-  transition: background-color 0.15s ease, transform 0.14s ease;
+  box-shadow:
+    0 3px 0 #97b5cc,
+    0 10px 22px rgba(6, 16, 26, 0.38),
+    inset 0 1px 0 #ffffff;
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
 }
 
 .btn-confirm:active {
-  transform: scale(0.988);
-  background-color: #dce9f3;
+  transform: translateY(2px);
+  box-shadow:
+    0 1px 0 #97b5cc,
+    0 4px 12px rgba(6, 16, 26, 0.34),
+    inset 0 1px 0 #ffffff;
 }
 
 /* History & Excel Data Sheet */
