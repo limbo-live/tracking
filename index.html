@@ -42,36 +42,29 @@
       });
     })();
   </script>
-  <link rel="stylesheet" href="./styles.css" />
+  <link rel="stylesheet" href="./styles.css?v=12" />
 </head>
 <body>
   <!-- Initial iPhone-style "hello" Boot Welcome Screen (Tap anywhere to enter) -->
   <div id="welcomeScreen" class="welcome-screen" role="button" tabindex="0" aria-label="轻点屏幕进入 tracking">
     <div class="welcome-center">
       <svg class="hello-svg" viewBox="0 0 505 205" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
-        <defs>
-          <linearGradient id="helloStrokeGrad" x1="40" y1="40" x2="465" y2="165" gradientUnits="userSpaceOnUse">
-            <stop offset="0%" stop-color="#FFFFFF" />
-            <stop offset="52%" stop-color="#F2F7FC" />
-            <stop offset="100%" stop-color="#CFE6F7" />
-          </linearGradient>
-        </defs>
         <!-- Stroke 1: Entry & 'h' tall loop + stem -->
         <path
           class="hello-path hello-p1"
-          pathLength="1"
+          pathLength="1000"
           d="M 45 153 C 74 148, 111 104, 126 62 C 133 43, 127 34, 116 35 C 104 36, 101 64, 95 92 C 89 120, 83 146, 80 163"
         />
         <!-- Stroke 2: 'h' arch -> 'e' -> 'l' -> 'l' -> 'o' shoulder -->
         <path
           class="hello-path hello-p2"
-          pathLength="1"
+          pathLength="1000"
           d="M 80 163 C 87 134, 105 108, 123 108 C 141 108, 122 163, 140 163 C 158 163, 194 142, 196 123 C 198 110, 188 106, 176 107 C 158 108.5, 152 163, 181 163 C 209 163, 252 104, 264 64 C 269 47, 264 35, 253 36 C 241 37, 238 76, 231 106 C 223 140, 226 163, 245 163 C 273 163, 316 104, 328 64 C 333 47, 328 35, 317 36 C 305 37, 302 76, 295 106 C 287 140, 290 163, 309 163 C 326 163, 340 108, 370 107"
         />
         <!-- Stroke 3: 'o' counter-clockwise bowl + top eyelet + exit flourish -->
         <path
           class="hello-path hello-p3"
-          pathLength="1"
+          pathLength="1000"
           d="M 370 107 C 352 107, 333 124, 336 145 C 338 158, 348 163, 361 163 C 386 163, 395 124, 380 109 C 370 100, 356 114, 366 127 C 376 140, 418 132, 460 115"
         />
       </svg>
@@ -398,10 +391,16 @@
       </div>
 
       <div id="historyList" class="history-list"></div>
+
+      <div class="refresh-bar">
+        <button id="btnForceRefreshApp" type="button" class="refresh-version-btn">
+          检查并刷新最新版本（保留本机数据）
+        </button>
+      </div>
     </div>
   </div>
 
-  <script src="./xlsx-lite.js"></script>
-  <script src="./app.js"></script>
+  <script src="./xlsx-lite.js?v=12"></script>
+  <script src="./app.js?v=12"></script>
 </body>
 </html>

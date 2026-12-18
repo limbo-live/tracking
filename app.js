@@ -105,7 +105,8 @@
     btnConfirmMerge: document.getElementById("btnConfirmMerge"),
     btnConfirmReplace: document.getElementById("btnConfirmReplace"),
     btnCancelImport: document.getElementById("btnCancelImport"),
-    excelStatusMsg: document.getElementById("excelStatusMsg")
+    excelStatusMsg: document.getElementById("excelStatusMsg"),
+    btnForceRefreshApp: document.getElementById("btnForceRefreshApp")
   };
 
   /* -------------------- Date & Number Helpers -------------------- */
@@ -1709,6 +1710,24 @@
     el.btnCancelImport.addEventListener("click", () => {
       hideImportPreview();
     });
+
+    if (el.btnForceRefreshApp) {
+      el.btnForceRefreshApp.addEventListener("click", async () => {
+        el.btnForceRefreshApp.textContent = "正在拉取最新版本…";
+        try {
+          if ("serviceWorker" in navigator) {
+            const regs = await navigator.serviceWorker.getRegistrations();
+            await Promise.all(regs.map((r) => r.unregister()));
+          }
+          if ("caches" in window) {
+            const keys = await caches.keys();
+            await Promise.all(keys.map((k) => caches.delete(k)));
+          }
+        } catch (_) {}
+        const base = location.href.split("?")[0];
+        location.replace(`${base}?t=${Date.now()}`);
+      });
+    }
   }
 
   /* -------------------- Offline Service Worker Registration -------------------- */
@@ -1716,7 +1735,15 @@
   function registerServiceWorker() {
     if ("serviceWorker" in navigator && location.protocol.startsWith("http")) {
       window.addEventListener("load", () => {
-        navigator.serviceWorker.register("./sw.js").catch(() => {});
+        navigator.serviceWorker
+          .register("./sw.js", { updateViaCache: "none" })
+          .then((reg) => {
+            reg.update().catch(() => {});
+            document.addEventListener("visibilitychange", () => {
+              if (!document.hidden) reg.update().catch(() => {});
+            });
+          })
+          .catch(() => {});
       });
     }
   }
