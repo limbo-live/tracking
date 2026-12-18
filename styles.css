@@ -73,6 +73,133 @@ body {
   user-select: none;
 }
 
+/* ==================== Initial iPhone-Style "hello" Welcome Screen ==================== */
+
+.welcome-screen {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--app-height, 100lvh);
+  z-index: 120;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: calc(env(safe-area-inset-top, 20px) + 40px);
+  padding-bottom: calc(max(env(safe-area-inset-bottom, 0px), 28px) + 30px);
+  background:
+    radial-gradient(72% 38% at 50% 45%, rgba(154, 200, 232, 0.16) 0%, rgba(20, 47, 70, 0) 100%),
+    linear-gradient(180deg, var(--lake-horizon) 0%, var(--lake-mid) 54%, var(--lake-deep) 100%);
+  cursor: pointer;
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity 0.44s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.welcome-screen.dismissing {
+  opacity: 0;
+  transform: scale(1.06);
+  pointer-events: none;
+}
+
+.welcome-screen.hidden {
+  display: none;
+}
+
+.welcome-center {
+  flex: 1 1 auto;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 36px 24px;
+}
+
+.hello-svg {
+  width: min(74vw, 296px);
+  height: auto;
+  overflow: visible;
+  filter: drop-shadow(0 6px 22px rgba(154, 200, 232, 0.28));
+}
+
+.hello-path {
+  stroke: url(#helloStrokeGrad);
+  stroke-width: 10.2;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1.02;
+  stroke-dashoffset: 1.02;
+  opacity: 0;
+}
+
+.hello-p1 {
+  animation: helloWrite 0.62s cubic-bezier(0.32, 0, 0.24, 1) 0.18s both;
+}
+
+.hello-p2 {
+  animation: helloWrite 1.24s cubic-bezier(0.38, 0.04, 0.24, 1) 0.83s both;
+}
+
+.hello-p3 {
+  animation: helloWrite 0.58s cubic-bezier(0.25, 0.08, 0.22, 1) 2.09s both;
+}
+
+@keyframes helloWrite {
+  0% {
+    stroke-dashoffset: 1.02;
+    opacity: 0;
+  }
+  2.5% {
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+}
+
+.welcome-footer {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.welcome-prompt {
+  font-size: 13px;
+  font-weight: 500;
+  letter-spacing: 0.14em;
+  color: var(--ice-shadow);
+  opacity: 0;
+  animation:
+    promptReveal 0.8s ease 1.75s forwards,
+    promptBreathe 3.2s ease-in-out 2.55s infinite;
+}
+
+@keyframes promptReveal {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+  to {
+    opacity: 0.82;
+    transform: translateY(0);
+  }
+}
+
+@keyframes promptBreathe {
+  0%,
+  100% {
+    opacity: 0.82;
+  }
+  50% {
+    opacity: 0.38;
+  }
+}
+
 /* Explicit physical --app-height bypasses iOS WebKit standalone ICB bottom truncation */
 .app-shell {
   position: fixed;
@@ -87,6 +214,17 @@ body {
   flex-direction: column;
   overflow: hidden;
   padding-top: calc(env(safe-area-inset-top, 12px) + 18px);
+  opacity: 1;
+  transform: scale(1);
+  transition:
+    opacity 0.44s cubic-bezier(0.22, 1, 0.36, 1),
+    transform 0.48s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.app-shell.app-locked {
+  opacity: 0;
+  transform: scale(0.982);
+  pointer-events: none;
 }
 
 @media (display-mode: standalone) {

@@ -36,9 +36,12 @@
   let currentSummaryDate = null;
   let editingCaseId = null;
   let pendingImportPayload = null;
+  let welcomeDismissed = false;
 
   // DOM References
   const el = {
+    welcomeScreen: document.getElementById("welcomeScreen"),
+    appShell: document.getElementById("appShell"),
     pagesViewport: document.getElementById("pagesViewport"),
     pagePills: Array.from(document.querySelectorAll(".page-pill")),
 
@@ -1218,9 +1221,45 @@
     syncActivePageIndicator(idx);
   }
 
+  function dismissWelcomeScreen(e) {
+    if (welcomeDismissed || !el.welcomeScreen) return;
+    welcomeDismissed = true;
+    if (e && e.cancelable) {
+      e.preventDefault();
+    }
+
+    // Temporarily guard underlying buttons against ghost-tap during fade-in
+    if (el.appShell) {
+      el.appShell.style.pointerEvents = "none";
+      el.appShell.classList.remove("app-locked");
+      setTimeout(() => {
+        el.appShell.style.pointerEvents = "";
+      }, 240);
+    }
+
+    el.welcomeScreen.classList.add("dismissing");
+    setTimeout(() => {
+      el.welcomeScreen.classList.add("hidden");
+      renderChart();
+    }, 460);
+  }
+
   /* -------------------- Event Listeners -------------------- */
 
   function bindEvents() {
+    // Welcome Screen Tap / Click / Key Unlock (strictly requires user tap to enter)
+    if (el.welcomeScreen) {
+      el.welcomeScreen.addEventListener("click", dismissWelcomeScreen);
+      el.welcomeScreen.addEventListener("touchend", dismissWelcomeScreen, {
+        passive: false
+      });
+      el.welcomeScreen.addEventListener("keydown", (e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          dismissWelcomeScreen(e);
+        }
+      });
+    }
+
     // Prevent vertical rubber-band scrolling anywhere outside designated scrollable lists
     document.addEventListener(
       "touchmove",
